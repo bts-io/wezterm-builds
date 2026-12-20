@@ -1,0 +1,49 @@
+diff --git a/window/src/os/macos/window.rs b/window/src/os/macos/window.rs
+index 19f3562b..5c111dd2 100644
+--- a/window/src/os/macos/window.rs
++++ b/window/src/os/macos/window.rs
+@@ -259,9 +259,10 @@ mod cglbits {
+ 
+     impl GlState {
+         pub fn create(view: id) -> anyhow::Result<Self> {
+-            log::trace!("Calling NSOpenGLPixelFormat::initWithAttributes");
+-            let pixel_format = unsafe {
+-                StrongPtr::new(NSOpenGLPixelFormat::alloc(nil).initWithAttributes_(&[
++            // Ask for a hardware renderer first. Machines without one (macOS in a VM) get Apple's
++            // built-in CPU renderer, kCGLRendererGenericFloatID, instead of failing.
++            let attrs = |renderer: &[u32]| {
++                let mut a = vec![
+                     appkit::NSOpenGLPFAOpenGLProfile as u32,
+                     appkit::NSOpenGLProfileVersion3_2Core as u32,
+                     appkit::NSOpenGLPFAClosestPolicy as u32,
+@@ -273,12 +274,27 @@ mod cglbits {
+                     24,
+                     appkit::NSOpenGLPFAStencilSize as u32,
+                     8,
++                ];
++                a.extend_from_slice(renderer);
++                a.extend_from_slice(&[appkit::NSOpenGLPFADoubleBuffer as u32, 0]);
++                a
++            };
++            log::trace!("Calling NSOpenGLPixelFormat::initWithAttributes");
++            let mut pixel_format = unsafe {
++                StrongPtr::new(NSOpenGLPixelFormat::alloc(nil).initWithAttributes_(&attrs(&[
+                     appkit::NSOpenGLPFAAllowOfflineRenderers as u32,
+                     appkit::NSOpenGLPFAAccelerated as u32,
+-                    appkit::NSOpenGLPFADoubleBuffer as u32,
+-                    0,
+-                ]))
++                ])))
+             };
++            if pixel_format.is_null() {
++                log::warn!("No hardware OpenGL renderer, using the macOS software renderer");
++                pixel_format = unsafe {
++                    StrongPtr::new(NSOpenGLPixelFormat::alloc(nil).initWithAttributes_(&attrs(&[
++                        appkit::NSOpenGLPFARendererID as u32,
++                        0x0002_0400,
++                    ])))
++                };
++            }
+             log::trace!("NSOpenGLPixelFormat::initWithAttributes returned");
+             ensure!(
+                 !pixel_format.is_null(),
